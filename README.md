@@ -9,6 +9,122 @@ a pre-arrival packet when it matters.
 server is live, the demo path works end to end in English, Spanish and French,
 and 124 tests guard it (under 3 seconds, no network).
 
+## Architecture diagram
+
+```mermaid
+flowchart TD
+
+subgraph group_check_in_intake["Check-in intake"]
+  node_fastapi_app["FastAPI app<br/>[main.py]"]
+  node_check_in_api["Check-in API<br/>[api.py]"]
+  node_voice_transcription["Voice transcription<br/>[voice.py]"]
+  node_llm_symptom_pass["LLM symptom pass<br/>[llm.py]"]
+  node_symptom_extraction["Symptom extraction<br/>[extraction.py]"]
+  node_risk_scoring["Risk scoring<br/>[risk.py]"]
+  node_red_flag_rules["Red-flag rules<br/>[rules.py]"]
+  node_action_ladder["Action ladder<br/>[ladder.py]"]
+  node_explanation_templates["Explanation templates<br/>[explain.py]"]
+end
+
+subgraph group_people_and_messaging["People and messaging"]
+  node_circle_and_alerts["Circle and alerts<br/>[circle.py]"]
+  node_family_notifications["Family notifications<br/>[notify.py]"]
+  node_linq_messaging["Linq messaging<br/>[linq.py]"]
+  node_linq_event_webhooks["Linq event webhooks<br/>[linq_events.py]"]
+  node_post_discharge_follow_up["Post-discharge follow-up<br/>[followup.py]"]
+  node_reminders["Reminders<br/>[reminders.py]"]
+end
+
+subgraph group_evidence_and_data["Evidence and data"]
+  node_evidence_resolution["Evidence resolution<br/>[evidence.py]"]
+  node_ingredient_lookup["Ingredient lookup<br/>[lookup.py]"]
+  node_retrieval_context["Retrieval context<br/>[retrieval.py]"]
+  node_persistence["Persistence<br/>[persistence.py]"]
+  node_store["Store<br/>[store.py]"]
+  node_risk_model["Risk model<br/>[model.py]"]
+end
+
+subgraph group_caregiver_dashboard["Caregiver dashboard"]
+  node_dashboard_app["Dashboard app<br/>[App.tsx]"]
+  node_risk_panel["Risk panel<br/>[RiskPanel.tsx]"]
+  node_risk_copy["Risk copy<br/>[riskCopy.ts]"]
+  node_api_client["API client<br/>[api.ts]"]
+end
+
+subgraph group_outside["Outside"]
+  node_older_adult(("Older adult"))
+  node_family_caregiver(("Family caregiver"))
+end
+
+node_older_adult -->|"sends check-in"| node_check_in_api
+node_check_in_api -->|"transcribes speech"| node_voice_transcription
+node_check_in_api -->|"extracts symptoms"| node_llm_symptom_pass
+node_check_in_api -->|"schedules follow-up"| node_post_discharge_follow_up
+node_llm_symptom_pass -->|"unions lexicon"| node_symptom_extraction
+node_llm_symptom_pass -->|"builds context"| node_retrieval_context
+node_risk_scoring -->|"evaluates rules"| node_red_flag_rules
+node_risk_scoring -->|"resolves ingredients"| node_ingredient_lookup
+node_risk_scoring -->|"scores risk"| node_risk_model
+node_action_ladder -->|"evaluates rules"| node_red_flag_rules
+node_action_ladder -->|"renders explanation"| node_explanation_templates
+node_action_ladder -->|"records action"| node_store
+node_check_in_api -->|"runs ladder"| node_action_ladder
+node_check_in_api -->|"opens alerts"| node_circle_and_alerts
+node_circle_and_alerts -->|"sends message"| node_linq_messaging
+node_family_notifications -->|"sends message"| node_linq_messaging
+node_linq_event_webhooks -->|"opens alerts"| node_circle_and_alerts
+node_linq_event_webhooks -->|"replies in chat"| node_linq_messaging
+node_post_discharge_follow_up -->|"sends message"| node_linq_messaging
+node_reminders -->|"sends message"| node_linq_messaging
+node_action_ladder -.->|"persists record"| node_persistence
+node_risk_panel -.->|"fetches risk"| node_api_client
+node_risk_panel -->|"labels risk"| node_risk_copy
+node_family_caregiver -->|"views dashboard"| node_dashboard_app
+node_evidence_resolution -->|"resolves ingredient"| node_ingredient_lookup
+node_fastapi_app -->|"uses"| node_persistence
+
+click node_fastapi_app "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/main.py"
+click node_check_in_api "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/routers/api.py"
+click node_voice_transcription "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/voice.py"
+click node_llm_symptom_pass "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/llm.py"
+click node_symptom_extraction "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/extraction.py"
+click node_risk_scoring "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/risk.py"
+click node_red_flag_rules "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/rules.py"
+click node_action_ladder "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/ladder.py"
+click node_explanation_templates "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/explain.py"
+click node_circle_and_alerts "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/circle.py"
+click node_family_notifications "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/notify.py"
+click node_linq_messaging "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/linq.py"
+click node_linq_event_webhooks "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/linq_events.py"
+click node_post_discharge_follow_up "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/followup.py"
+click node_reminders "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/reminders.py"
+click node_evidence_resolution "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/evidence.py"
+click node_ingredient_lookup "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/datasets/lookup.py"
+click node_retrieval_context "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/retrieval.py"
+click node_persistence "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/persistence.py"
+click node_store "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/store.py"
+click node_risk_model "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/backend/app/datasets/model.py"
+click node_dashboard_app "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/frontend/src/App.tsx"
+click node_risk_panel "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/frontend/src/RiskPanel.tsx"
+click node_risk_copy "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/frontend/src/riskCopy.ts"
+click node_api_client "https://github.com/aaravhmodi/seniorhealthdashboard/blob/main/frontend/src/api.ts"
+
+classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
+classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
+classDef toneAmber fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f
+classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
+classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
+classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
+classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
+class node_fastapi_app,node_check_in_api,node_voice_transcription,node_llm_symptom_pass,node_symptom_extraction,node_risk_scoring,node_red_flag_rules,node_action_ladder,node_explanation_templates toneBlue
+class node_circle_and_alerts,node_family_notifications,node_linq_messaging,node_linq_event_webhooks,node_post_discharge_follow_up,node_reminders toneAmber
+class node_evidence_resolution,node_ingredient_lookup,node_retrieval_context,node_persistence,node_store,node_risk_model toneMint
+class node_dashboard_app,node_risk_panel,node_risk_copy,node_api_client toneRose
+class node_older_adult,node_family_caregiver toneIndigo
+```
+
+Drawn from the code by [GitDiagram](https://gitdiagram.com/aaravhmodi/seniorhealthdashboard), where you can explore it.
+
 ## Run it
 
 ```bash
