@@ -9,7 +9,92 @@ a pre-arrival packet when it matters.
 server is live, the demo path works end to end in English, Spanish and French,
 and 124 tests guard it (under 3 seconds, no network).
 
-## Architecture diagram
+## Run it
+
+```bash
+cd backend
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt   # macOS/Linux: .venv/bin/python
+.venv/Scripts/python -m pytest -q
+.venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
+```
+
+Then open <http://localhost:8000/docs>. It seeds three synthetic seniors on
+startup, so the dashboard has data on first load.
+
+```bash
+curl -X POST localhost:8000/checkins -H 'content-type: application/json' -d '{
+  "senior_id":"sen_rosa","source":"voice","language":"es",
+  "text":"Me falta el aire y tengo nausea, y estoy sudando frio.",
+  "transcript_confidence":0.93}'
+```
+
+That returns level 3, the `cardiac_acs` red flag, a Spanish explanation, and a
+PHI-free text for the daughter. `GET /demo/scenarios` has the rest of the
+scripted demo inputs with their expected levels.
+
+## What is real and what is a stand-in
+
+| piece | status | notes |
+|---|---|---|
+| red-flag rules, action ladder | **real** | the safety layer; never overridden by a model |
+| symptom extraction | **real** | lexicon (6 languages) unioned with an LLM pass |
+| explanations | **real** | templates in 6 languages; LLM rephrases when a key is set |
+| senior voice persona | **real** | `persona.py`, enforced by `lint()` in tests |
+| baseline (own history) | **real** | split-half trend over 14 days |
+| vector retrieval | **real** | OpenAI embeddings, hashed offline fallback |
+| OpenAI | **wired** | `gpt-5.6-luna`; falls back to templates without a key |
+| dataset pipelines | **written and tested** | run the loaders (docs/DATA.md) to replace the MOCK cards |
+| NHAMCS / NEISS / FAERS numbers | placeholder until loaded | `source` starts with `MOCK` |
+| Linq send and scheduled reminders | mocked unless `LINQ_API_KEY` set and `MOCK_MODE=false` | The website schedules or sends; FastAPI delivers through Linq |
+| Deepgram | **real** | speech in and out, verified by a live round trip; streaming is the next piece |
+| storage | in memory, behind a `Store` interface | swap to DuckDB/Postgres |
+
+## Languages
+
+English, Spanish, French, Chinese, Portuguese and Hindi for intake and
+explanations. Parity is tested: the same complaint must reach the same rung in
+English, Spanish and French, because the clinical answer cannot depend on which
+language you speak.
+
+Deepgram listens in far more languages than it speaks. Checked against its
+models endpoint on this account: nova-3 hears all six of ours, while Aura-2
+speaks only English, Spanish and French. Chinese, Portuguese and Hindi patients
+are marked `voice_output_supported: false` and read the reply instead. Wei
+(Mandarin) is seeded to make that path visible in the demo.
+
+Transcripts come back properly accented, so `extraction.fold()` strips Latin
+accents before matching -- without it, "náusea" missed and "nausea" hit, which
+is a bug that only ever appears with a live microphone.
+
+## Design decisions worth knowing
+
+**The LLM never picks the level.** Rules set a floor from can't-miss
+presentations, evidence can only raise it, and low confidence rounds up. The
+model extracts and explains. That is what makes this defensible in front of
+judges, and it is enforced by `test_rules_are_never_overridden_downward`.
+
+**Geriatric presentations are the point.** The rules encode the misses that
+generic triage makes in older adults: an MI without chest pain (breathless plus
+nausea or cold sweat), a UTI presenting as new confusion, a minor fall on an
+anticoagulant, two abnormal vitals as a sepsis screen.
+
+**No PHI over SMS.** iMessage and SMS are not HIPAA-grade, so an outbound text
+carries a status word and a consented link. `notify.compose` asserts on leaks
+and a test checks it.
+
+**The model is on a leash.** LLM extraction is a *union* with the lexicon, so a
+model can add what the lexicon missed but never delete a symptom that triggered
+a red flag. Generated text is rejected unless it passes the style lint, stays in
+the right language, and still contains the action word for its level. No key, a
+timeout, bad JSON or elderspeak all land on the same deterministic template, and
+`evaluation.llm_used` reports which path ran.
+
+**Nothing here is real patient data.** Every senior and check-in is synthetic,
+and every statistic is a labelled placeholder until the loaders run.
+
+<!-- architecture-diagram -->
+### Architecture diagram
 
 ```mermaid
 flowchart TD
@@ -122,92 +207,6 @@ class node_evidence_resolution,node_ingredient_lookup,node_retrieval_context,nod
 class node_dashboard_app,node_risk_panel,node_risk_copy,node_api_client toneRose
 class node_older_adult,node_family_caregiver toneIndigo
 ```
-
-Drawn from the code by [GitDiagram](https://gitdiagram.com/aaravhmodi/seniorhealthdashboard), where you can explore it.
-
-## Run it
-
-```bash
-cd backend
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt   # macOS/Linux: .venv/bin/python
-.venv/Scripts/python -m pytest -q
-.venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
-```
-
-Then open <http://localhost:8000/docs>. It seeds three synthetic seniors on
-startup, so the dashboard has data on first load.
-
-```bash
-curl -X POST localhost:8000/checkins -H 'content-type: application/json' -d '{
-  "senior_id":"sen_rosa","source":"voice","language":"es",
-  "text":"Me falta el aire y tengo nausea, y estoy sudando frio.",
-  "transcript_confidence":0.93}'
-```
-
-That returns level 3, the `cardiac_acs` red flag, a Spanish explanation, and a
-PHI-free text for the daughter. `GET /demo/scenarios` has the rest of the
-scripted demo inputs with their expected levels.
-
-## What is real and what is a stand-in
-
-| piece | status | notes |
-|---|---|---|
-| red-flag rules, action ladder | **real** | the safety layer; never overridden by a model |
-| symptom extraction | **real** | lexicon (6 languages) unioned with an LLM pass |
-| explanations | **real** | templates in 6 languages; LLM rephrases when a key is set |
-| senior voice persona | **real** | `persona.py`, enforced by `lint()` in tests |
-| baseline (own history) | **real** | split-half trend over 14 days |
-| vector retrieval | **real** | OpenAI embeddings, hashed offline fallback |
-| OpenAI | **wired** | `gpt-5.6-luna`; falls back to templates without a key |
-| dataset pipelines | **written and tested** | run the loaders (docs/DATA.md) to replace the MOCK cards |
-| NHAMCS / NEISS / FAERS numbers | placeholder until loaded | `source` starts with `MOCK` |
-| Linq send and scheduled reminders | mocked unless `LINQ_API_KEY` set and `MOCK_MODE=false` | The website schedules or sends; FastAPI delivers through Linq |
-| Deepgram | **real** | speech in and out, verified by a live round trip; streaming is the next piece |
-| storage | in memory, behind a `Store` interface | swap to DuckDB/Postgres |
-
-## Languages
-
-English, Spanish, French, Chinese, Portuguese and Hindi for intake and
-explanations. Parity is tested: the same complaint must reach the same rung in
-English, Spanish and French, because the clinical answer cannot depend on which
-language you speak.
-
-Deepgram listens in far more languages than it speaks. Checked against its
-models endpoint on this account: nova-3 hears all six of ours, while Aura-2
-speaks only English, Spanish and French. Chinese, Portuguese and Hindi patients
-are marked `voice_output_supported: false` and read the reply instead. Wei
-(Mandarin) is seeded to make that path visible in the demo.
-
-Transcripts come back properly accented, so `extraction.fold()` strips Latin
-accents before matching -- without it, "náusea" missed and "nausea" hit, which
-is a bug that only ever appears with a live microphone.
-
-## Design decisions worth knowing
-
-**The LLM never picks the level.** Rules set a floor from can't-miss
-presentations, evidence can only raise it, and low confidence rounds up. The
-model extracts and explains. That is what makes this defensible in front of
-judges, and it is enforced by `test_rules_are_never_overridden_downward`.
-
-**Geriatric presentations are the point.** The rules encode the misses that
-generic triage makes in older adults: an MI without chest pain (breathless plus
-nausea or cold sweat), a UTI presenting as new confusion, a minor fall on an
-anticoagulant, two abnormal vitals as a sepsis screen.
-
-**No PHI over SMS.** iMessage and SMS are not HIPAA-grade, so an outbound text
-carries a status word and a consented link. `notify.compose` asserts on leaks
-and a test checks it.
-
-**The model is on a leash.** LLM extraction is a *union* with the lexicon, so a
-model can add what the lexicon missed but never delete a symptom that triggered
-a red flag. Generated text is rejected unless it passes the style lint, stays in
-the right language, and still contains the action word for its level. No key, a
-timeout, bad JSON or elderspeak all land on the same deterministic template, and
-`evaluation.llm_used` reports which path ran.
-
-**Nothing here is real patient data.** Every senior and check-in is synthetic,
-and every statistic is a labelled placeholder until the loaders run.
 
 ## Layout
 
